@@ -1,0 +1,63 @@
+version: '3.9'
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: maintenance
+      POSTGRES_USER: maint_user
+      POSTGRES_PASSWORD: maint_pass
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - maint_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    depends_on:
+      - db
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DB_HOST: db
+      DB_USER: maint_user
+      DB_PASSWORD: maint_pass
+      DB_NAME: maintenance
+      DB_PORT: 5432
+      JWT_SECRET: supersecretjwt
+      FRONTEND_URL: http://localhost:5173
+    volumes:
+      - ./backend/uploads:/app/uploads
+      - ./backend/logs:/app/logs
+    ports:
+      - "5000:5000"
+    networks:
+      - maint_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      - backend
+    environment:
+      - VITE_API_URL=http://localhost:5000/api
+      - VITE_BACKEND_URL=http://localhost:5000
+    ports:
+      - "5173:5173"
+    networks:
+      - maint_net
+
+volumes:
+  db_data:
+
+networks:
+  maint_net:
+    driver: bridge
+
