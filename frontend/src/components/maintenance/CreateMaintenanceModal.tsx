@@ -87,8 +87,8 @@ const CreateMaintenanceModal: React.FC<CreateMaintenanceModalProps> = ({
         api.get<any>('/users?role=technician')
       ]);
 
-      setMachines(machinesRes.data || []);
-      setTechnicians(techniciansRes.data || []);
+      setMachines(machinesRes.data?.machines || []); // Access .machines
+      setTechnicians(techniciansRes.data?.users || []); // Access .users
     } catch (error) {
       toast({
         title: "Erreur",

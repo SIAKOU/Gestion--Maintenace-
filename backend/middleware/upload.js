@@ -1,14 +1,20 @@
 
 const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
+const fs = require('fs').promises; // Use promises API
 const sharp = require('sharp');
+const logger = require('../logger'); // Import logger
 
 // Créer le dossier uploads s'il n'existe pas
 const uploadDir = process.env.UPLOAD_DIR || 'uploads';
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
+(async () => {
+  try {
+    await fs.mkdir(uploadDir, { recursive: true });
+  } catch (error) {
+    logger.error(`Erreur lors de la création du dossier d'upload ${uploadDir}:`, error);
+    // Depending on severity, might want to exit process or throw
+  }
+})();
 
 // Configuration des types de fichiers par catégorie
 const FILE_CATEGORIES = {
@@ -62,12 +68,12 @@ const resizeImage = async (filePath, category) => {
       .toFile(resizedPath);
 
     // Supprimer l'original et renommer le redimensionné
-    fs.unlinkSync(filePath);
-    fs.renameSync(resizedPath, filePath);
+    await fs.unlink(filePath);
+    await fs.rename(resizedPath, filePath);
     
     return filePath;
   } catch (error) {
-    console.error('Erreur lors du redimensionnement:', error);
+    logger.error('Erreur lors du redimensionnement:', error);
     return filePath;
   }
 };
@@ -76,15 +82,18 @@ const resizeImage = async (filePath, category) => {
 const sanitizeName = (name) => name.replace(/[^a-zA-Z0-9._-]/g, '_');
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
+  destination: async (req, file, cb) => {
     const category = getCategory(file.fieldname);
     const config = FILE_CATEGORIES[category];
     const dest = path.join(uploadDir, config.subdir);
-    
-    if (!fs.existsSync(dest)) {
-      fs.mkdirSync(dest, { recursive: true });
+
+    try {
+      await fs.mkdir(dest, { recursive: true });
+      cb(null, dest);
+    } catch (error) {
+      logger.error(`Erreur lors de la création du sous-dossier d'upload ${dest}:`, error);
+      cb(error, null);
     }
-    cb(null, dest);
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
@@ -254,7 +263,7 @@ const handleUploadError = (error, req, res, next) => {
     });
   }
   
-  console.error('Erreur upload non gérée:', error);
+  logger.error('Erreur upload non gérée:', error);
   return res.status(500).json({ 
     error: 'Erreur serveur lors de l\'upload',
     details: 'Une erreur inattendue s\'est produite'
@@ -262,14 +271,14 @@ const handleUploadError = (error, req, res, next) => {
 };
 
 // Fonction utilitaire pour supprimer un fichier
-const deleteFile = (filePath) => {
+const deleteFile = async (filePath) => {
   try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-      return true;
-    }
+    await fs.unlink(filePath);
+    return true;
   } catch (error) {
-    console.error('Erreur lors de la suppression du fichier:', error);
+    if (error.code !== 'ENOENT') {
+      logger.error('Erreur lors de la suppression du fichier:', error);
+    }
   }
   return false;
 };

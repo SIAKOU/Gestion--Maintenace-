@@ -300,7 +300,7 @@ const Machines = () => {
                 <Input
                   ref={fileInputRef}
                   id="image"
-                  name="image"
+                  name="machineImage" // Changed to machineImage
                   type="file"
                   accept="image/*"
                   onChange={handleImageChange}
@@ -597,8 +597,12 @@ const MachineDetailModal = ({ isOpen, onClose, machine }: { isOpen: boolean; onC
       critical: "bg-red-100 text-red-800",
     }[priority] || "bg-gray-100 text-gray-800");
   const { mutate: updateMachine, isPending } = useMutation({
-    mutationFn: async (data: Partial<Machine>) => {
-      return api.patch(`machines/${machine?.id}`, data);
+    mutationFn: async (data: Partial<Machine> | FormData) => {
+      if (data instanceof FormData) {
+        return api.uploadPatch(`machines/${machine?.id}`, data); // Use uploadPatch for FormData
+      } else {
+        return api.patch(`machines/${machine?.id}`, data); // Use regular patch for JSON
+      }
     },
     onSuccess: () => {
       toast({ title: "Modifications enregistrées", description: "La machine a été mise à jour." });
@@ -619,7 +623,19 @@ const MachineDetailModal = ({ isOpen, onClose, machine }: { isOpen: boolean; onC
     setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
   };
   const handleSave = () => {
-    updateMachine(form);
+    if (imageFile) {
+      const formData = new FormData();
+      // Append existing form data
+      Object.entries(form).forEach(([key, value]) => {
+        if (value !== undefined && value !== null) {
+          formData.append(key, value.toString());
+        }
+      });
+      formData.append("machineImage", imageFile); // Append the image file with correct field name
+      updateMachine(formData as any); // Cast to any because mutationFn expects Partial<Machine> or FormData
+    } else {
+      updateMachine(form); // No image file, send as JSON
+    }
   };
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>

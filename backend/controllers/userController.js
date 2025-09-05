@@ -1,28 +1,9 @@
 const { User, AuditLog, FileAttachment, Sequelize } = require("../models");
 const { Op } = Sequelize;
-const fs = require("fs");
-const Joi = require("joi");
+const { validationResult } = require('express-validator');
 const logger = require("../logger");
-const path = require("path");
-const { deleteFile, getPublicUrl } = require("../middleware/upload");
-
-const createUserSchema = Joi.object({
-  firstName: Joi.string().min(2).max(50).required(),
-  lastName: Joi.string().min(2).max(50).required(),
-  email: Joi.string().email().required(),
-  password: Joi.string().min(6).max(100).required(),
-  role: Joi.string().valid("admin", "technician", "administration").required(),
-  phone: Joi.string().min(10).max(15).optional(),
-});
-
-const updateUserSchema = Joi.object({
-  firstName: Joi.string().min(2).max(50).optional(),
-  lastName: Joi.string().min(2).max(50).optional(),
-  email: Joi.string().email().optional(),
-  role: Joi.string().valid("admin", "technician", "administration").optional(),
-  phone: Joi.string().min(10).max(15).optional(),
-  isActive: Joi.boolean().optional(),
-});
+const path = require("path"); // Re-add path
+const { deleteFile, getPublicUrl, UPLOAD_DIR } = require("../middleware/upload"); // Import UPLOAD_DIR
 
 const getAllUsers = async (req, res) => {
   try {
@@ -51,6 +32,11 @@ const getAllUsers = async (req, res) => {
 };
 
 const createUser = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
   try {
     let data = req.body;
     let avatarPath = null;
@@ -72,11 +58,6 @@ const createUser = async (req, res) => {
         uploadedBy: req.user.id,
         description: `Avatar pour ${data.firstName} ${data.lastName}`
       });
-    }
-
-    const { error } = createUserSchema.validate(data);
-    if (error) {
-      return res.status(400).json({ error: error.details[0].message });
     }
 
     const { firstName, lastName, email, password, role, phone } = data;
@@ -149,6 +130,11 @@ const createUser = async (req, res) => {
 };
 
 const updateUser = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
   try {
     let data = req.body;
     const { id } = req.params;
@@ -168,7 +154,7 @@ const updateUser = async (req, res) => {
           });
           
           if (oldAttachment) {
-            deleteFile(oldAttachment.path);
+            await deleteFile(oldAttachment.path);
             await oldAttachment.destroy();
           }
         }
@@ -197,19 +183,14 @@ const updateUser = async (req, res) => {
       } catch (fileError) {
         logger.error("Erreur lors de la création du FileAttachment:", fileError);
         // Supprimer le fichier uploadé en cas d'erreur
-        if (req.file && fs.existsSync(req.file.path)) {
-          fs.unlinkSync(req.file.path);
+        if (req.file) {
+          await deleteFile(req.file.path);
         }
         return res.status(500).json({ 
           error: "Erreur lors de la sauvegarde de l'avatar",
           details: fileError.message 
         });
       }
-    }
-
-    const { error } = updateUserSchema.validate(data);
-    if (error) {
-      return res.status(400).json({ error: error.details[0].message });
     }
 
     // Vérifier l'email s'il est modifié
@@ -307,12 +288,12 @@ const deleteAvatar = async (req, res) => {
     const user = await User.findByPk(id);
     if (!user) return res.status(404).json({ error: "Utilisateur non trouvé" });
     if (!user.avatar) return res.status(400).json({ error: "Aucun avatar à supprimer" });
-    // Supprimer le fichier du disque
-    const relative = user.avatar.startsWith('/uploads/') ? user.avatar.slice(1) : user.avatar;
-    const filePath = path.join(__dirname, "..", relative);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
+
+    // Convert public URL to file system path
+    const filePath = path.join(UPLOAD_DIR, user.avatar.replace('/uploads/', ''));
+
+    await deleteFile(filePath);
+
     await user.update({ avatar: null });
     res.json({ message: "Avatar supprimé" });
   } catch (error) {
@@ -330,17 +311,15 @@ const deleteUser = async (req, res) => {
     // Supprimer tous les avatars et fichiers associés
     const attachments = await FileAttachment.findAll({ where: { userId: user.id } });
     for (const attachment of attachments) {
-      if (attachment.path && fs.existsSync(attachment.path)) {
-        try { fs.unlinkSync(attachment.path); } catch (e) { /* ignorer */ }
+      if (attachment.path) {
+        await deleteFile(attachment.path);
       }
       await attachment.destroy();
     }
     // Supprimer l’avatar direct si présent (sécurité)
     if (user.avatar) {
-      const avatarPath = user.avatar.startsWith('/') ? user.avatar : path.join(__dirname, '..', user.avatar);
-      if (fs.existsSync(avatarPath)) {
-        try { fs.unlinkSync(avatarPath); } catch (e) { /* ignorer */ }
-      }
+      const avatarPath = path.join(UPLOAD_DIR, user.avatar.replace('/uploads/', ''));
+      await deleteFile(avatarPath);
     }
     await user.destroy();
     // Log d’audit
@@ -377,7 +356,7 @@ const updateAvatarOnly = async (req, res) => {
     if (user.avatar) {
       const oldAttachment = await FileAttachment.findOne({ where: { userId: user.id, fileType: 'avatar' } });
       if (oldAttachment) {
-        deleteFile(oldAttachment.path);
+        await deleteFile(oldAttachment.path);
         await oldAttachment.destroy();
       }
     }

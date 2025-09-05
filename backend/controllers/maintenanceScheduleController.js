@@ -1,53 +1,8 @@
 const { MaintenanceSchedule, Machine, User, FileAttachment, AuditLog, Sequelize } = require("../models");
 const { Op } = Sequelize;
-const Joi = require("joi");
+const { validationResult } = require('express-validator');
 const logger = require("../logger");
-const { getPublicUrl, deleteFile } = require("../middleware/upload");
 
-// Schémas de validation
-const createMaintenanceSchema = Joi.object({
-  title: Joi.string().min(5).max(200).required(),
-  description: Joi.string().optional(),
-  machineId: Joi.number().integer().positive().required(),
-  technicianId: Joi.number().integer().positive().optional(),
-  scheduledDate: Joi.date().iso().required(),
-  estimatedDuration: Joi.number().integer().min(15).max(1440).default(60), // 15 min à 24h
-  maintenanceType: Joi.string().valid("preventive", "corrective", "emergency", "inspection").default("preventive"),
-  priority: Joi.string().valid("low", "medium", "high", "critical").default("medium"),
-  frequency: Joi.string().valid("once", "daily", "weekly", "monthly", "quarterly", "yearly").default("once"),
-  recurrencePattern: Joi.object().optional(),
-  checklist: Joi.array().items(Joi.string()).optional(),
-  requiredParts: Joi.array().items(Joi.object({
-    name: Joi.string().required(),
-    quantity: Joi.number().integer().positive().required(),
-    estimatedCost: Joi.number().positive().optional()
-  })).optional(),
-  estimatedCost: Joi.number().positive().optional(),
-  notes: Joi.string().optional(),
-});
-
-const updateMaintenanceSchema = Joi.object({
-  title: Joi.string().min(5).max(200).optional(),
-  description: Joi.string().optional(),
-  technicianId: Joi.number().integer().positive().optional(),
-  scheduledDate: Joi.date().iso().optional(),
-  estimatedDuration: Joi.number().integer().min(15).max(1440).optional(),
-  maintenanceType: Joi.string().valid("preventive", "corrective", "emergency", "inspection").optional(),
-  priority: Joi.string().valid("low", "medium", "high", "critical").optional(),
-  status: Joi.string().valid("scheduled", "in_progress", "completed", "cancelled", "overdue").optional(),
-  checklist: Joi.array().items(Joi.string()).optional(),
-  requiredParts: Joi.array().items(Joi.object({
-    name: Joi.string().required(),
-    quantity: Joi.number().integer().positive().required(),
-    estimatedCost: Joi.number().positive().optional()
-  })).optional(),
-  estimatedCost: Joi.number().positive().optional(),
-  actualCost: Joi.number().positive().optional(),
-  notes: Joi.string().optional(),
-  completionNotes: Joi.string().optional(),
-});
-
-// Récupérer toutes les planifications de maintenance
 const getAllMaintenanceSchedules = async (req, res) => {
   try {
     const { 
@@ -76,7 +31,6 @@ const getAllMaintenanceSchedules = async (req, res) => {
       }
     ];
 
-    // Filtres
     if (status) where.status = status;
     if (machineId) where.machineId = machineId;
     if (technicianId) where.technicianId = technicianId;
@@ -92,8 +46,8 @@ const getAllMaintenanceSchedules = async (req, res) => {
       where[Op.or] = [
         { title: { [Op.ilike]: `%${search}%` } },
         { description: { [Op.ilike]: `%${search}%` } },
-        { '$machine.name$': { [Op.ilike]: `%${search}%` } },
-        { '$machine.reference$': { [Op.ilike]: `%${search}%` } }
+        { '$machine.name': { [Op.ilike]: `%${search}%` } },
+        { '$machine.reference': { [Op.ilike]: `%${search}%` } }
       ];
     }
 
@@ -108,7 +62,6 @@ const getAllMaintenanceSchedules = async (req, res) => {
       distinct: true
     });
 
-    // Calculer les statistiques
     const stats = await MaintenanceSchedule.findAll({
       attributes: [
         'status',
@@ -139,7 +92,6 @@ const getAllMaintenanceSchedules = async (req, res) => {
   }
 };
 
-// Récupérer une planification par ID
 const getMaintenanceScheduleById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -180,23 +132,20 @@ const getMaintenanceScheduleById = async (req, res) => {
   }
 };
 
-// Créer une nouvelle planification
 const createMaintenanceSchedule = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
   try {
     const data = req.body;
     
-    const { error } = createMaintenanceSchema.validate(data);
-    if (error) {
-      return res.status(400).json({ error: error.details[0].message });
-    }
-
-    // Vérifier que la machine existe
     const machine = await Machine.findByPk(data.machineId);
     if (!machine) {
       return res.status(404).json({ error: "Machine non trouvée" });
     }
 
-    // Vérifier que le technicien existe si spécifié
     if (data.technicianId) {
       const technician = await User.findByPk(data.technicianId);
       if (!technician || !["technician", "admin"].includes(technician.role)) {
@@ -204,9 +153,8 @@ const createMaintenanceSchedule = async (req, res) => {
       }
     }
 
-    // Calculer la prochaine date si c'est une maintenance récurrente
     let nextScheduledDate = null;
-    if (data.frequency !== "once") {
+    if (data.frequency && data.frequency !== "once") {
       nextScheduledDate = calculateNextScheduledDate(data.scheduledDate, data.frequency);
     }
 
@@ -216,7 +164,6 @@ const createMaintenanceSchedule = async (req, res) => {
       status: "scheduled"
     });
 
-    // Log de création
     try {
       await AuditLog.create({
         userId: req.user.id,
@@ -231,7 +178,6 @@ const createMaintenanceSchedule = async (req, res) => {
       logger.warn("Erreur lors de la création du log d'audit:", auditError);
     }
 
-    // Mettre à jour la machine
     await machine.update({
       lastMaintenanceDate: data.scheduledDate,
       nextMaintenanceDate: nextScheduledDate || data.scheduledDate
@@ -247,8 +193,12 @@ const createMaintenanceSchedule = async (req, res) => {
   }
 };
 
-// Mettre à jour une planification
 const updateMaintenanceSchedule = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
   try {
     const { id } = req.params;
     const data = req.body;
@@ -258,12 +208,6 @@ const updateMaintenanceSchedule = async (req, res) => {
       return res.status(404).json({ error: "Planification non trouvée" });
     }
 
-    const { error } = updateMaintenanceSchema.validate(data);
-    if (error) {
-      return res.status(400).json({ error: error.details[0].message });
-    }
-
-    // Vérifier que le technicien existe si spécifié
     if (data.technicianId) {
       const technician = await User.findByPk(data.technicianId);
       if (!technician || !["technician", "admin"].includes(technician.role)) {
@@ -271,12 +215,10 @@ const updateMaintenanceSchedule = async (req, res) => {
       }
     }
 
-    // Gérer la finalisation de la maintenance
     if (data.status === "completed" && schedule.status !== "completed") {
       data.completedAt = new Date();
       data.completedBy = req.user.id;
       
-      // Calculer la prochaine maintenance si récurrente
       if (schedule.frequency !== "once") {
         data.nextScheduledDate = calculateNextScheduledDate(
           data.completedAt, 
@@ -287,7 +229,6 @@ const updateMaintenanceSchedule = async (req, res) => {
 
     await schedule.update(data);
 
-    // Log de modification
     try {
       await AuditLog.create({
         userId: req.user.id,
@@ -312,7 +253,6 @@ const updateMaintenanceSchedule = async (req, res) => {
   }
 };
 
-// Supprimer une planification
 const deleteMaintenanceSchedule = async (req, res) => {
   try {
     const { id } = req.params;
@@ -322,19 +262,17 @@ const deleteMaintenanceSchedule = async (req, res) => {
       return res.status(404).json({ error: "Planification non trouvée" });
     }
 
-    // Supprimer les fichiers associés
     const attachments = await FileAttachment.findAll({
       where: { maintenanceScheduleId: id }
     });
 
     for (const attachment of attachments) {
-      deleteFile(attachment.path);
+      await deleteFile(attachment.path);
       await attachment.destroy();
     }
 
     await schedule.destroy();
 
-    // Log de suppression
     try {
       await AuditLog.create({
         userId: req.user.id,
@@ -356,7 +294,6 @@ const deleteMaintenanceSchedule = async (req, res) => {
   }
 };
 
-// Marquer une maintenance comme terminée
 const completeMaintenance = async (req, res) => {
   try {
     const { id } = req.params;
@@ -382,7 +319,6 @@ const completeMaintenance = async (req, res) => {
       actualCost: actualCost || 0
     };
 
-    // Calculer la prochaine maintenance si récurrente
     if (schedule.frequency !== "once") {
       updateData.nextScheduledDate = calculateNextScheduledDate(
         updateData.completedAt, 
@@ -392,14 +328,12 @@ const completeMaintenance = async (req, res) => {
 
     await schedule.update(updateData);
 
-    // Mettre à jour la machine
     await schedule.machine.update({
       lastMaintenanceDate: updateData.completedAt,
       nextMaintenanceDate: updateData.nextScheduledDate || updateData.completedAt,
       status: "operational"
     });
 
-    // Log de finalisation
     try {
       await AuditLog.create({
         userId: req.user.id,
@@ -424,7 +358,6 @@ const completeMaintenance = async (req, res) => {
   }
 };
 
-// Fonction utilitaire pour calculer la prochaine date
 const calculateNextScheduledDate = (currentDate, frequency) => {
   const date = new Date(currentDate);
   
@@ -451,7 +384,6 @@ const calculateNextScheduledDate = (currentDate, frequency) => {
   return date;
 };
 
-// Récupérer les maintenances en retard
 const getOverdueMaintenances = async (req, res) => {
   try {
     const overdueSchedules = await MaintenanceSchedule.findAll({
@@ -483,7 +415,6 @@ const getOverdueMaintenances = async (req, res) => {
   }
 };
 
-// Récupérer les statistiques de maintenance
 const getMaintenanceStats = async (req, res) => {
   try {
     const { startDate, endDate } = req.query;

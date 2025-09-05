@@ -5,6 +5,7 @@ import * as z from "zod";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -30,6 +31,7 @@ import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
 import { Loader2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 const createUserSchema = z.object({
   firstName: z
@@ -62,14 +64,47 @@ const CreateUserModal: React.FC<CreateUserModalProps> = ({
   onUserCreated,
 }) => {
   const { toast } = useToast();
+  
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | undefined>(undefined);
+  
+  const form = useForm<CreateUserForm>({
+    resolver: zodResolver(createUserSchema),
+    defaultValues: {
+      firstName: "",
+      lastName: "",
+      email: "",
+      password: "",
+      role: "technician",
+      phone: "",
+    },
+  });
+  
+  const handleClose = () => {
+    // Reset du formulaire et des états à la fermeture
+    form.reset();
+    setAvatarFile(null);
+    setAvatarPreview(undefined);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    onClose();
+  };
 
-  // Typage correct de la mutation : data et error
+  // Mutation qui peut accepter FormData ou CreateUserForm
   const mutation = useMutation<
     unknown, // Return type from api.post
     ApiError, // Error type
-    CreateUserForm // Variables type
+    CreateUserForm | FormData // Variables type
   >({
-    mutationFn: (newUser: CreateUserForm) => api.post("users", newUser),
+    mutationFn: (userData: CreateUserForm | FormData) => {
+      if (userData instanceof FormData) {
+        // Utiliser api.upload pour FormData
+        return api.upload("users", userData);
+      } else {
+        // Utiliser api.post pour JSON
+        return api.post("users", userData);
+      }
+    },
     onSuccess: () => {
       toast({
         title: "Utilisateur créé",
@@ -94,28 +129,19 @@ const CreateUserModal: React.FC<CreateUserModalProps> = ({
     },
   });
 
-  const form = useForm<CreateUserForm>({
-    resolver: zodResolver(createUserSchema),
-    defaultValues: {
-      firstName: "",
-      lastName: "",
-      email: "",
-      password: "",
-      role: "technician",
-      phone: "",
-    },
-  });
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-
   const onSubmit = (data: CreateUserForm) => {
-    const formData = new FormData();
-    Object.entries(data).forEach(([key, value]) => {
-      if (value) formData.append(key, value as string);
-    });
-    if (avatarFile) formData.append("avatar", avatarFile);
-    mutation.mutate(formData as any);
+    if (avatarFile) {
+      // Si un avatar est présent, utiliser FormData
+      const formData = new FormData();
+      Object.entries(data).forEach(([key, value]) => {
+        if (value) formData.append(key, value as string);
+      });
+      formData.append("avatar", avatarFile);
+      mutation.mutate(formData);
+    } else {
+      // Sinon, envoyer un objet JSON classique
+      mutation.mutate(data);
+    }
   };
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -144,6 +170,7 @@ const CreateUserModal: React.FC<CreateUserModalProps> = ({
       }
       
       setAvatarFile(file);
+      setAvatarPreview(URL.createObjectURL(file));
     }
   };
 
@@ -266,6 +293,18 @@ const CreateUserModal: React.FC<CreateUserModalProps> = ({
                 </FormItem>
               )}
             />
+            {/* Avatar Preview */}
+            {avatarPreview && (
+              <div className="flex justify-center mb-4">
+                <Avatar className="h-20 w-20">
+                  <AvatarImage src={avatarPreview} className="object-cover" />
+                  <AvatarFallback>
+                    {form.watch('firstName')?.[0] || '?'}{form.watch('lastName')?.[0] || '?'}
+                  </AvatarFallback>
+                </Avatar>
+              </div>
+            )}
+            
             <div className="space-y-2">
               <FormLabel>Photo de profil (optionnel)</FormLabel>
               <div className="flex items-center space-x-4">
@@ -284,6 +323,7 @@ const CreateUserModal: React.FC<CreateUserModalProps> = ({
                     size="sm"
                     onClick={() => {
                       setAvatarFile(null);
+                      setAvatarPreview(undefined);
                       if (fileInputRef.current) fileInputRef.current.value = '';
                     }}
                   >

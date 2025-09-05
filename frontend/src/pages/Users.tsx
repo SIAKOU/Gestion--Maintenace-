@@ -67,8 +67,15 @@ const Users = () => {
   };
 
   const updateUserMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: EditUserFormData }) =>
-      api.put(`users/${id}`, data),
+    mutationFn: ({ id, data }: { id: number; data: EditUserFormData | FormData }) => {
+      if (data instanceof FormData) {
+        // Utiliser PUT avec FormData pour l'upload d'avatar
+        return api.uploadPut(`users/${id}`, data);
+      } else {
+        // Utiliser PUT pour les données JSON
+        return api.put(`users/${id}`, data);
+      }
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       toast({
@@ -77,10 +84,18 @@ const Users = () => {
       });
       setIsEditModalOpen(false);
     },
-    onError: () => {
+    onError: (error) => {
+      console.error('Erreur lors de la mise à jour:', error);
+      let errorMessage = "Erreur lors de la mise à jour";
+      if (error && typeof error === "object" && "details" in error) {
+        const details = error.details;
+        if (details && typeof details === "object" && "message" in details && typeof details.message === 'string') {
+          errorMessage = details.message;
+        }
+      }
       toast({
-        title: "Erreur",
-        description: "Erreur lors de la mise à jour",
+        title: "Erreur de mise à jour",
+        description: errorMessage,
         variant: "destructive",
       });
     },

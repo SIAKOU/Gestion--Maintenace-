@@ -1,55 +1,36 @@
-// controllers/machineController.js
 const { Machine, FileAttachment, AuditLog } = require("../models");
-const Joi = require("joi");
+const { validationResult } = require('express-validator');
 const logger = require("../logger");
-const path = require("path");
-const { deleteFile, getPublicUrl } = require("../middleware/upload");
-
-// --- CORRECTION : Schéma de validation aligné sur le modèle Sequelize ---
-// On ne garde que les champs que le frontend envoie et que le modèle peut accepter.
-const createMachineSchema = Joi.object({
-  name: Joi.string().min(2).max(100).required(),
-  reference: Joi.string().required(),
-  brand: Joi.string().min(2).max(50).allow("").optional(), // Permet une chaîne vide
-  model: Joi.string().min(2).max(50).allow("").optional(),
-  serialNumber: Joi.string().allow("").optional(), // Assurez-vous que ce champ est envoyé ou non
-  location: Joi.string().min(2).max(100).required(),
-  department: Joi.string().required(),
-  description: Joi.string().allow("").optional(),
-  status: Joi.string()
-    .valid("operational", "maintenance", "breakdown", "retired")
-    .optional(),
-  priority: Joi.string().valid("low", "medium", "high", "critical").optional(),
-  // On ne valide pas les dates ici car elles sont souvent gérées par le backend ou optionnelles
-});
+const { getPublicUrl } = require("../middleware/upload");
 
 const getMachines = async (req, res) => {
   try {
-    // Recherche avec filtres éventuels
     const { status, search } = req.query;
     const where = {};
     if (status && status !== 'all') where.status = status;
     if (search) {
-      where.name = { [require('sequelize').Op.ilike]: `%${search}%` };
+      where.name = { [Op.ilike]: `%${search}%` };
     }
     const machines = await Machine.findAll({
       where,
       order: [['createdAt', 'DESC']],
     });
-    // Toujours renvoyer le champ image sous forme d'URL publique ou null
+    const allMachinesForCounts = await Machine.findAll({
+      attributes: ['status'] // Only fetch status for efficiency
+    });
+
+    const statusCounts = {
+      operational: allMachinesForCounts.filter(m => m.status === 'operational').length,
+      maintenance: allMachinesForCounts.filter(m => m.status === 'maintenance').length,
+      breakdown: allMachinesForCounts.filter(m => m.status === 'breakdown').length,
+      total: allMachinesForCounts.length
+    };
+
     const machinesWithImage = machines.map(machine => {
       const m = machine.toJSON();
       m.image = m.image ? getPublicUrl(m.image) : null;
       return m;
     });
-    // Calculer les statusCounts pour le frontend
-    const allMachines = await Machine.findAll();
-    const statusCounts = {
-      operational: allMachines.filter(m => m.status === 'operational').length,
-      maintenance: allMachines.filter(m => m.status === 'maintenance').length,
-      breakdown: allMachines.filter(m => m.status === 'breakdown').length,
-      total: allMachines.length
-    };
     res.json({ machines: machinesWithImage, statusCounts });
   } catch (error) {
     logger.error('Erreur récupération machines:', error);
@@ -57,16 +38,38 @@ const getMachines = async (req, res) => {
   }
 };
 
+const getMachineById = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const machine = await Machine.findByPk(id);
+
+        if (!machine) {
+            return res.status(404).json({ error: "Machine non trouvée" });
+        }
+
+        const machineJSON = machine.toJSON();
+        machineJSON.image = machineJSON.image ? getPublicUrl(machineJSON.image) : null;
+
+        res.json(machineJSON);
+    } catch (error) {
+        logger.error('Erreur récupération machine:', error);
+        res.status(500).json({ error: 'Erreur serveur' });
+    }
+};
+
 const createMachine = async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
   try {
     let data = req.body;
     let imagePath = null;
 
-    // Gérer l'upload d'image
     if (req.file) {
       imagePath = getPublicUrl(req.file.path);
       
-      // Créer l'enregistrement FileAttachment
       await FileAttachment.create({
         filename: req.file.filename,
         originalName: req.file.originalname,
@@ -75,15 +78,10 @@ const createMachine = async (req, res) => {
         size: req.file.size,
         category: 'image',
         fileType: 'machine',
-        machineId: null, // Sera mis à jour après création de la machine
+        machineId: null, 
         uploadedBy: req.user.id,
         description: `Image pour la machine ${data.name}`
       });
-    }
-
-    const { error } = createMachineSchema.validate(data);
-    if (error) {
-      return res.status(400).json({ message: error.details[0].message });
     }
 
     const newMachine = await Machine.create({
@@ -91,7 +89,6 @@ const createMachine = async (req, res) => {
       image: imagePath
     });
 
-    // Mettre à jour le FileAttachment avec l'ID de la machine
     if (req.file) {
       await FileAttachment.update(
         { machineId: newMachine.id },
@@ -105,7 +102,6 @@ const createMachine = async (req, res) => {
       );
     }
 
-    // Log de création
     try {
       await AuditLog.create({
         userId: req.user.id,
@@ -118,7 +114,6 @@ const createMachine = async (req, res) => {
       });
     } catch (auditError) {
       logger.warn("Erreur lors de la création du log d'audit:", auditError);
-      // Ne pas faire échouer la création pour un problème d'audit
     }
 
     res.status(201).json(newMachine);
@@ -134,21 +129,105 @@ const createMachine = async (req, res) => {
   }
 };
 
+const updateMachine = async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+        return res.status(400).json({ errors: errors.array() });
+    }
+
+    try {
+        const { id } = req.params;
+        let data = req.body;
+        const machine = await Machine.findByPk(id);
+
+        if (!machine) {
+            return res.status(404).json({ error: "Machine non trouvée" });
+        }
+
+        if (req.file) {
+            try {
+                // Supprimer l'ancienne image et son enregistrement
+                if (machine.image) {
+                    const oldAttachment = await FileAttachment.findOne({
+                        where: { machineId: machine.id, fileType: 'machine' }
+                    });
+
+                    if (oldAttachment) {
+                        await deleteFile(oldAttachment.path);
+                        await oldAttachment.destroy();
+                    }
+                }
+
+                // Créer le nouvel enregistrement FileAttachment
+                const newImagePath = getPublicUrl(req.file.path);
+
+                const fileAttachment = await FileAttachment.create({
+                    filename: req.file.filename,
+                    originalName: req.file.originalname,
+                    path: req.file.path,
+                    mimetype: req.file.mimetype,
+                    size: req.file.size,
+                    category: 'image',
+                    fileType: 'machine',
+                    machineId: machine.id,
+                    uploadedBy: req.user.id,
+                    description: `Image pour la machine ${machine.name}`
+                });
+
+                if (fileAttachment) {
+                    data.image = newImagePath;
+                    logger.info(`Image machine créée avec succès: ${fileAttachment.filename}`);
+                }
+            } catch (fileError) {
+                logger.error("Erreur lors de la sauvegarde de l'image de la machine:", fileError);
+                if (req.file) {
+                    await deleteFile(req.file.path);
+                }
+                return res.status(500).json({
+                    error: "Erreur lors de la sauvegarde de l'image de la machine",
+                    details: fileError.message
+                });
+            }
+        }
+
+        await machine.update(data);
+
+        try {
+            await AuditLog.create({
+                userId: req.user.id,
+                action: "UPDATE",
+                entity: "Machine",
+                entityId: machine.id,
+                details: `Machine modifiée: ${machine.name}`,
+                ipAddress: req.ip,
+                userAgent: req.get("User-Agent"),
+            });
+        } catch (auditError) {
+            logger.warn("Erreur lors de la création du log d'audit:", auditError);
+        }
+
+        res.json(machine);
+    } catch (error) {
+        logger.error("Erreur mise à jour machine:", error);
+        res.status(500).json({ error: "Erreur serveur" });
+    }
+};
+
 const deleteMachine = async (req, res) => {
   try {
     const { id } = req.params;
     const machine = await Machine.findByPk(id);
     if (!machine) return res.status(404).json({ error: "Machine non trouvée" });
-    // Supprimer tous les fichiers associés
+    
     const attachments = await FileAttachment.findAll({ where: { machineId: machine.id } });
     for (const attachment of attachments) {
-      if (attachment.path && require('fs').existsSync(attachment.path)) {
-        try { require('fs').unlinkSync(attachment.path); } catch (e) { /* ignorer */ }
+      if (attachment.path) {
+        await deleteFile(attachment.path);
       }
       await attachment.destroy();
     }
     await machine.destroy();
-    // Log d’audit
+    
     try {
       await AuditLog.create({
         userId: req.user.id,
@@ -167,29 +246,27 @@ const deleteMachine = async (req, res) => {
   }
 };
 
-const updateMachineStatusSchema = Joi.object({
-  status: Joi.string().valid('operational', 'maintenance', 'breakdown', 'retired').required()
-});
-
 const updateMachineStatus = async (req, res) => {
+  // Note: Joi validation was here. If needed, this should be converted to express-validator in routes.
   try {
     const { id } = req.params;
-    const { error, value } = updateMachineStatusSchema.validate(req.body);
-    if (error) {
-      return res.status(400).json({ error: error.details[0].message });
+    const { status } = req.body;
+    if (!status || !['operational', 'maintenance', 'breakdown', 'retired'].includes(status)){
+        return res.status(400).json({ error: 'Statut invalide.' });
     }
+
     const machine = await Machine.findByPk(id);
     if (!machine) return res.status(404).json({ error: 'Machine non trouvée' });
     const oldStatus = machine.status;
-    await machine.update({ status: value.status });
-    // Log d'audit
+    await machine.update({ status });
+    
     try {
       await AuditLog.create({
         userId: req.user.id,
         action: "UPDATE_STATUS",
         entity: "Machine",
         entityId: machine.id,
-        details: `Statut modifié de ${oldStatus} à ${value.status}`,
+        details: `Statut modifié de ${oldStatus} à ${status}`,
         ipAddress: req.ip,
         userAgent: req.get("User-Agent"),
       });
@@ -203,7 +280,9 @@ const updateMachineStatus = async (req, res) => {
 
 module.exports = {
   getMachines,
+  getMachineById,
   createMachine,
+  updateMachine,
   deleteMachine,
   updateMachineStatus,
 };

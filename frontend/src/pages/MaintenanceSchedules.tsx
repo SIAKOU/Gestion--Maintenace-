@@ -117,9 +117,9 @@ const MaintenanceSchedules: React.FC = () => {
         api.get("/machines"),
         api.get("/users?role=technician"),
       ]);
-      setSchedules((schedulesRes.data ?? []) as MaintenanceSchedule[]);
-      setMachines((machinesRes.data ?? []) as Machine[]);
-      setTechnicians((techniciansRes.data ?? []) as User[]);
+      setSchedules((schedulesRes.data?.schedules ?? []) as MaintenanceSchedule[]); // Assuming schedules also comes as { schedules: [...] }
+      setMachines((machinesRes.data?.machines ?? []) as Machine[]); // Access .machines
+      setTechnicians((techniciansRes.data?.users ?? []) as User[]); // Access .users
     } catch (error) {
       toast({
         title: "Erreur",

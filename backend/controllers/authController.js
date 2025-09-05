@@ -1,6 +1,6 @@
 const jwt = require("jsonwebtoken");
 const { User, AuditLog } = require("../models");
-const Joi = require("joi");
+const { validationResult } = require('express-validator');
 const logger = require("../logger");
 const { getClientIp } = require("../utils");
 const crypto = require("crypto");
@@ -47,38 +47,14 @@ const COOKIE_CONFIG = {
   },
 };
 
-// Schéma de validation avec messages personnalisés
-const loginSchema = Joi.object({
-  email: Joi.string().email().required().messages({
-    "string.email": "L'email doit être une adresse valide",
-    "string.empty": "L'email est requis",
-  }),
-  password: Joi.string().min(6).required().messages({
-    "string.min": "Le mot de passe doit contenir au moins 6 caractères",
-    "string.empty": "Le mot de passe est requis",
-  }),
-}).options({ abortEarly: false });
-
-// Limiteur de tentatives de connexion (déplacé dans les routes)
-
 const login = async (req, res) => {
-  try {
-    // Validation des données
-    const { error, value } = loginSchema.validate(req.body);
-    if (error) {
-      const errors = error.details.map((detail) => ({
-        field: detail.path[0],
-        message: detail.message,
-      }));
-      logger.warn("Validation error", { errors, ip: getClientIp(req) });
-      return res.status(400).json({
-        success: false,
-        error: "Erreur de validation",
-        details: errors,
-      });
-    }
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
 
-    const { email, password } = value;
+  try {
+    const { email, password } = req.body;
     const clientIp = getClientIp(req);
     logger.info(`Tentative de connexion pour ${email}`, { ip: clientIp });
 

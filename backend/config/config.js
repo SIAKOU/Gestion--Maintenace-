@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 // Validation stricte des variables d'environnement critiques
-const requiredEnvVars = ['DB_USER', 'DB_PASSWORD', 'DB_NAME'];
+const requiredEnvVars = ['DB_USER', 'DB_PASSWORD', 'DB_NAME', 'JWT_SECRET'];
 requiredEnvVars.forEach(varName => {
   if (!process.env[varName]) {
     throw new Error(`Variable d'environnement manquante: ${varName}`);

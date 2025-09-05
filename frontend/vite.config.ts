@@ -5,12 +5,12 @@ import { visualizer } from "rollup-plugin-visualizer";
 import { createHtmlPlugin } from "vite-plugin-html";
 import checker from "vite-plugin-checker";
 import { componentTagger } from "lovable-tagger";
-import { networkInterfaces } from "os";
+
 import os from 'os';
 
 // Fonction pour obtenir l'IP locale avec vérification de sécurité
-const getLocalIP = (): string => {
-  const interfaces = networkInterfaces();
+const getLocalExternalIP = (): string => {
+  const interfaces = os.networkInterfaces();
 
   for (const name of Object.keys(interfaces)) {
     const ifaceList = interfaces[name];
@@ -25,24 +25,12 @@ const getLocalIP = (): string => {
   return "localhost";
 };
 
-function getLocalExternalIP() {
-  const interfaces = os.networkInterfaces();
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name]!) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        return iface.address;
-      }
-    }
-  }
-  return 'localhost';
-}
-
 const localIP = getLocalExternalIP();
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const backendBase = env.VITE_BACKEND_URL || `http://${getLocalIP()}:5000`;
+  const backendBase = env.VITE_BACKEND_URL || `http://${getLocalExternalIP()}:5000`;
   const apiBaseUrl = backendBase; // Proxy cible sans /api; voir rewrite ci-dessous
 
   return {
@@ -51,8 +39,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: "0.0.0.0",
-      port: parseInt(env.VITE_PORT || "8081"),
-      strictPort: true,
+      port: parseInt(env.VITE_PORT || "5173"),
+      strictPort: false,
       open: false,
       hmr: {
         protocol: "ws",
@@ -133,8 +121,8 @@ export default defineConfig(({ mode }) => {
       },
     },
     define: {
-      'import.meta.env.VITE_API_URL': JSON.stringify(`http://${localIP}:5000/api`),
-      'import.meta.env.VITE_BACKEND_URL': JSON.stringify(`http://${localIP}:5000`),
+      'import.meta.env.VITE_API_URL': JSON.stringify(`${apiBaseUrl}/api`),
+      'import.meta.env.VITE_BACKEND_URL': JSON.stringify(apiBaseUrl),
     },
   };
 });

@@ -29,7 +29,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { User as ApiUser } from "@/lib/api";
+import { User as ApiUser, api } from "@/lib/api";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useRef, useState } from "react";
 import { getImageUrl } from '@/lib/api';
@@ -41,6 +41,16 @@ const editUserSchema = z.object({
   email: z.string().email("L'adresse email est invalide."),
   phone: z.string().optional(),
   role: z.enum(["admin", "technician", "administration"]),
+  password: z.string().optional().refine(val => !val || val.length >= 8, "Le mot de passe doit contenir au moins 8 caractères."),
+  confirmPassword: z.string().optional(),
+}).refine((data) => {
+  if (data.password) {
+    return data.password === data.confirmPassword;
+  }
+  return true;
+}, {
+  message: "Les mots de passe ne correspondent pas.",
+  path: ["confirmPassword"],
 });
 
 type EditUserFormData = z.infer<typeof editUserSchema>;
@@ -50,7 +60,7 @@ interface EditUserModalProps {
   isOpen: boolean;
   onClose: () => void;
   user: ApiUser | null; // L'utilisateur à modifier
-  onUpdate: (data: EditUserFormData) => void;
+  onUpdate: (data: EditUserFormData | FormData) => void;
   isUpdating: boolean;
 }
 
@@ -88,16 +98,27 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
         phone: user.phone || "",
         role: user.role,
       });
+      // Réinitialiser l'avatar preview avec l'avatar actuel de l'utilisateur
+      setAvatarPreview(user.avatar);
+      setAvatarFile(null);
     }
   }, [user, form]);
 
   const onSubmit: SubmitHandler<EditUserFormData> = (data) => {
-    const formData = new FormData();
-    Object.entries(data).forEach(([key, value]) => {
-      if (value) formData.append(key, value as string);
-    });
-    if (avatarFile) formData.append("avatar", avatarFile);
-    onUpdate(formData as any);
+    const { confirmPassword, ...dataToSend } = data; // Exclude confirmPassword
+
+    if (avatarFile) {
+      // Si un avatar est présent, utiliser FormData
+      const formData = new FormData();
+      Object.entries(dataToSend).forEach(([key, value]) => {
+        if (value) formData.append(key, value as string);
+      });
+      formData.append("avatar", avatarFile);
+      onUpdate(formData);
+    } else {
+      // Sinon, envoyer un objet JSON classique
+      onUpdate(dataToSend);
+    }
   };
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -107,17 +128,19 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
     setAvatarPreview(URL.createObjectURL(file));
   };
   const handleRemoveAvatar = async () => {
-    // Appeler l'API pour supprimer l'avatar (DELETE /api/users/:id/avatar)
+    // Appeler l'API pour supprimer l'avatar 
     if (!user) return;
-    await fetch(`/api/users/${user.id}/avatar`, { method: "DELETE", credentials: "include" });
-    setAvatarFile(null);
-    setAvatarPreview(undefined);
+    try {
+      await api.delete(`users/${user.id}/avatar`);
+      setAvatarFile(null);
+      setAvatarPreview(undefined);
+    } catch (error) {
+      console.error('Erreur lors de la suppression de l\'avatar:', error);
+    }
   };
 
   // Ne rien rendre si aucun utilisateur n'est sélectionné
   if (!user) return null;
-
-  const BACKEND_URL = 'http://localhost:5000';
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -236,6 +259,35 @@ const EditUserModal: React.FC<EditUserModalProps> = ({
                       </SelectItem>
                     </SelectContent>
                   </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            {/* New Password Fields */}
+            <FormField
+              control={form.control}
+              name="password"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Nouveau mot de passe (Optionnel)</FormLabel>
+                  <FormControl>
+                    <Input type="password" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="confirmPassword"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Confirmer le mot de passe</FormLabel>
+                  <FormControl>
+                    <Input type="password" {...field} />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}

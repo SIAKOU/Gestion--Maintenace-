@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from "react-router-dom";
 import {
   LayoutDashboard,
   FileText,
+  Receipt,
   Settings,
   Users,
   Building2,
@@ -79,6 +80,8 @@ const Sidebar = ({
     { name: "Rapports", href: "/reports", icon: FileText },
     { name: "Machines", href: "/machines", icon: Building2 },
     { name: "Maintenances", href: "/maintenance", icon: Calendar },
+    { name: "Factures", href: "/invoices", icon: Receipt },
+    { name: "Factures d'électricité", href: "/electricity-bills", icon: Receipt },
     ...(user?.role === "admin"
       ? [{ name: "Utilisateurs", href: "/users", icon: Users }]
       : []),
@@ -86,11 +89,15 @@ const Sidebar = ({
   ];
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
-    contextLogout();
-    refetchUser();
-    toast({ title: "Déconnexion réussie", description: "À bientôt !" });
-    navigate("/");
+    try {
+      await contextLogout();
+      toast({ title: "Déconnexion réussie", description: "À bientôt !" });
+      navigate("/");
+    } catch (error) {
+      console.error('Erreur lors de la déconnexion:', error);
+      // Même en cas d'erreur, on redirige vers la page d'accueil
+      navigate("/");
+    }
   };
 
   return (

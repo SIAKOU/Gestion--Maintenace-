@@ -67,6 +67,48 @@ export interface User extends BaseEntity {
   notifications?: NotificationSettings;
 }
 
+export interface InvoiceItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface Invoice {
+  id: string;
+  number: string;
+  date: string;
+  dueDate?: string;
+  clientName: string;
+  clientEmail?: string;
+  clientAddress?: string;
+  status: "draft" | "sent" | "paid" | "overdue";
+  items: InvoiceItem[];
+  notes?: string;
+  total: number;
+  currency: string;
+  createdBy: number;
+  createdAt: string;
+  updatedAt: string;
+  creator?: User;
+}
+
+export interface ElectricityBill {
+  id: string;
+  provider: string;
+  billDate: string;
+  periodStart: string;
+  periodEnd: string;
+  consumptionKwh: number;
+  amount: number;
+  isPaid: boolean;
+  notes?: string;
+  attachments?: any[];
+  createdBy: number;
+  createdAt: string;
+  updatedAt: string;
+  creator?: User;
+}
+
 export interface NotificationSettings {
   email?: boolean;
   push?: boolean;
@@ -93,8 +135,8 @@ const API_TIMEOUT = API_CONFIG.timeout;
 
 // Debug: Afficher l'URL de l'API utilisée (en développement seulement)
 if (import.meta.env.DEV) {
-  console.log('🔗 API URL configurée:', API_CONFIG.baseUrl);
-  console.log('🔗 VITE_API_URL:', import.meta.env.VITE_API_URL);
+  console.debug('🔗 API URL configurée:', API_CONFIG.baseUrl);
+  console.debug('🔗 VITE_API_URL:', import.meta.env.VITE_API_URL);
 }
 
 export class ApiError extends Error {
@@ -226,6 +268,20 @@ export const api = {
       method: "POST",
       body: formData,
     }),
+
+  uploadPatch: <T>(endpoint: string, formData: FormData, options?: RequestInit) =>
+    apiFetch<T>(endpoint, {
+      ...options,
+      method: "PATCH",
+      body: formData,
+    }),
+
+  uploadPut: <T>(endpoint: string, formData: FormData, options?: RequestInit) =>
+    apiFetch<T>(endpoint, {
+      ...options,
+      method: "PUT",
+      body: formData,
+    }),
 };
 
 export const BACKEND_URL = API_CONFIG.backendUrl;
@@ -242,20 +298,35 @@ export const apiHelpers = {
     return api.get<ListResponse<T>>(url);
   },
 
-  getById: async <T extends BaseEntity>(endpoint: string, id: number) => {
-    return api.get<T>(`${endpoint}/${id}`);
+  getById: async <T extends BaseEntity>(endpoint: string, id: number | string) => {
+    // Ensure id is converted to number for consistency with backend
+    const numericId = typeof id === 'string' ? parseInt(id, 10) : id;
+    if (isNaN(numericId) || numericId <= 0) {
+      throw new ApiError('Invalid ID provided', 400);
+    }
+    return api.get<T>(`${endpoint}/${numericId}`);
   },
 
   create: async <T, U = unknown>(endpoint: string, data: U) => {
     return api.post<T, U>(endpoint, data);
   },
 
-  update: async <T, U = unknown>(endpoint: string, id: number, data: U) => {
-    return api.put<T, U>(`${endpoint}/${id}`, data);
+  update: async <T, U = unknown>(endpoint: string, id: number | string, data: U) => {
+    // Ensure id is converted to number for consistency with backend
+    const numericId = typeof id === 'string' ? parseInt(id, 10) : id;
+    if (isNaN(numericId) || numericId <= 0) {
+      throw new ApiError('Invalid ID provided', 400);
+    }
+    return api.put<T, U>(`${endpoint}/${numericId}`, data);
   },
 
-  delete: async (endpoint: string, id: number) => {
-    return api.delete<{ success: boolean }>(`${endpoint}/${id}`);
+  delete: async (endpoint: string, id: number | string) => {
+    // Ensure id is converted to number for consistency with backend
+    const numericId = typeof id === 'string' ? parseInt(id, 10) : id;
+    if (isNaN(numericId) || numericId <= 0) {
+      throw new ApiError('Invalid ID provided', 400);
+    }
+    return api.delete<{ success: boolean }>(`${endpoint}/${numericId}`);
   },
 };
 

@@ -25,6 +25,8 @@ const Report = require("./Report")(sequelize, DataTypes);
 const FileAttachment = require("./FileAttachment")(sequelize, DataTypes);
 const AuditLog = require("./AuditLog")(sequelize, DataTypes);
 const MaintenanceSchedule = require("./MaintenanceSchedule")(sequelize, DataTypes);
+const Invoice = require("./Invoice")(sequelize, DataTypes);
+const ElectricityBill = require("./ElectricityBill")(sequelize, DataTypes);
 
 // Associations
 
@@ -63,6 +65,12 @@ User.hasMany(Report, {
   foreignKey: "reviewed_by",
   as: "reviewedReports",
   onDelete: "SET NULL",
+  onUpdate: "CASCADE",
+});
+User.hasMany(Invoice, {
+  foreignKey: "createdBy",
+  as: "invoices",
+  onDelete: "CASCADE",
   onUpdate: "CASCADE",
 });
 
@@ -190,6 +198,28 @@ FileAttachment.belongsTo(User, {
   onUpdate: "CASCADE",
 });
 
+// Invoices
+Invoice.belongsTo(User, {
+  foreignKey: "createdBy",
+  as: "creator",
+  onDelete: "CASCADE",
+  onUpdate: "CASCADE",
+});
+
+User.hasMany(ElectricityBill, {
+  foreignKey: "createdBy",
+  as: "electricityBills",
+  onDelete: "CASCADE",
+  onUpdate: "CASCADE",
+});
+
+ElectricityBill.belongsTo(User, {
+  foreignKey: "createdBy",
+  as: "creator",
+  onDelete: "CASCADE",
+  onUpdate: "CASCADE",
+});
+
 // Audit Logs
 AuditLog.belongsTo(User, {
   foreignKey: "user_id",
@@ -209,6 +239,8 @@ const db = {
   FileAttachment,
   AuditLog,
   MaintenanceSchedule,
+  Invoice,
+  ElectricityBill, // Add this line
 };
 
 module.exports = db;

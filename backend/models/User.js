@@ -1,3 +1,5 @@
+const bcrypt = require("bcryptjs");
+
 module.exports = (sequelize, DataTypes) => {
   const User = sequelize.define(
     "User",
@@ -37,7 +39,7 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.STRING(100),
         allowNull: false,
         validate: {
-          len: [6, 100],
+          len: [8, 100],
         },
       },
       role: {
@@ -45,9 +47,9 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
       },
       phone: {
-        type: DataTypes.STRING(15),
+        type: DataTypes.STRING(20), // Increased length
         validate: {
-          len: [10, 15],
+          len: [10, 20], // Adjusted validation range
         },
       },
       isActive: {
@@ -79,13 +81,11 @@ module.exports = (sequelize, DataTypes) => {
       hooks: {
         beforeCreate: async (user) => {
           if (user.password) {
-            const bcrypt = require("bcryptjs");
             user.password = await bcrypt.hash(user.password, 12);
           }
         },
         beforeUpdate: async (user) => {
           if (user.changed("password")) {
-            const bcrypt = require("bcryptjs");
             user.password = await bcrypt.hash(user.password, 12);
           }
         },
@@ -95,7 +95,6 @@ module.exports = (sequelize, DataTypes) => {
 
   // Méthode d'instance pour vérifier le mot de passe
   User.prototype.validatePassword = async function (password) {
-    const bcrypt = require("bcryptjs");
     return await bcrypt.compare(password, this.password);
   };
 

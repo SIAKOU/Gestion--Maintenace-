@@ -29,7 +29,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const ME_ENDPOINT = "auth/me";
+const ME_ENDPOINT = "auth/profile";
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const queryClient = useQueryClient();
@@ -116,19 +116,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [logoutMutation]);
 
   useEffect(() => {
-    // Vérifier d'abord localStorage, puis cookie
-    const token = localStorage.getItem("token") || 
-      document.cookie
-        .split("; ")
-        .find((row) => row.startsWith("token="))
-        ?.split("=")[1];
-
+    const token = localStorage.getItem("token");
     if (token) {
       setAuthToken(token);
     } else {
+      // Ensure no user data is cached if no token is found
       queryClient.setQueryData(["auth", "user"], null);
     }
-  }, [queryClient]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Run only once on component mount
 
   const contextValue: AuthContextType = {
     user: user || null,
